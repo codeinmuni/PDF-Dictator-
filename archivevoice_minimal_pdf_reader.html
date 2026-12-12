@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ArchiveVoice — Minimal PDF Reader</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .sentence-active {
+      background-color: rgba(99, 102, 241, 0.14);
+      border-left: 2px solid #6366f1;
+      padding-left: 10px;
+      border-radius: 4px;
+      transition: background-color 0.2s ease;
+    }
+    .custom-scroll::-webkit-scrollbar { width: 5px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- Minimal Header -->
+  <header class="border-b border-slate-900 bg-slate-950/90 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0"></span>
+        <h1 class="text-sm font-semibold text-white truncate">ArchiveVoice</h1>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="langToggleBtn" type="button" title="Switch Dictation Language" class="px-2.5 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-medium text-indigo-300 hover:text-white transition">Auto</button>
+
+        <label for="pdfInput" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>Open PDF</span>
+        </label>
+        <input id="pdfInput" type="file" accept="application/pdf" class="hidden" />
+
+        <button id="loadSampleBtn" type="button" class="px-2.5 py-1.5 rounded-full text-xs text-slate-400 hover:text-white hover:bg-slate-900 transition">Sample</button>
+
+        <button id="appsScriptModalBtn" type="button" title="Deploy to Phone" class="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-900 transition">
+          <i data-lucide="smartphone" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Centered Single-Column Reader -->
+  <main class="max-w-xl w-full mx-auto px-4 py-5 flex-1 flex flex-col gap-4">
+
+    <!-- Quiet Book & Page Status Line -->
+    <div class="flex items-center justify-between gap-2 text-xs text-slate-400">
+      <span id="docTitle" class="truncate font-medium text-slate-300">Loading sample...</span>
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="pageStatsBadge" class="text-[11px] text-slate-500">0 / 0</span>
+        <span id="currentPageLabel" class="text-slate-200 font-medium">Page 1</span>
+        <span id="currentPageTag" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400">Reading</span>
+      </div>
+    </div>
+
+    <!-- Loading Progress (only visible while parsing) -->
+    <div id="loadingBar" class="hidden space-y-1">
+      <div class="flex justify-between text-[11px] text-slate-400">
+        <span>Reading PDF...</span>
+        <span id="loadingPct">0%</span>
+      </div>
+      <div class="w-full h-1 bg-slate-900 rounded-full overflow-hidden">
+        <div id="loadingFill" class="h-full bg-indigo-500 transition-all duration-150" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- Clean Reader Area -->
+    <section class="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-4 sm:p-6 flex-1 flex flex-col min-h-[260px]">
+      <div id="readerContent" class="space-y-3 text-[15px] leading-relaxed text-slate-200 overflow-y-auto custom-scroll max-h-[380px] flex-1">
+        <p class="text-slate-500">Select a PDF or tap Sample to begin.</p>
+      </div>
+      <div class="pt-3 mt-3 border-t border-slate-800/60 flex items-center justify-between text-[11px] text-slate-500">
+        <span id="sentenceProgress">0 / 0</span>
+        <span id="playbackStatusBadge" class="inline-flex items-center gap-1.5 text-slate-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+          Ready
+        </span>
+      </div>
+    </section>
+
+    <!-- Minimal Player Controls -->
+    <section class="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-3.5 space-y-2.5">
+      <p id="voiceCmdFeedback" class="hidden text-center text-[11px] text-emerald-300 bg-emerald-950/50 rounded-lg py-1 px-2"></p>
+
+      <div class="flex items-center justify-between gap-2">
+        <button id="voiceCmdBtn" type="button" title="Voice Control" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-xs text-slate-300 transition">
+          <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
+          <span id="voiceCmdLabel" class="hidden sm:inline">Mic Off</span>
+        </button>
+
+        <div class="flex items-center gap-1.5">
+          <button id="prevPageBtn" type="button" title="Previous Page" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="chevrons-left" class="w-4 h-4"></i>
+          </button>
+          <button id="prevSentenceBtn" type="button" title="Previous Sentence" class="p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="skip-back" class="w-4 h-4"></i>
+          </button>
+          <button id="playPauseBtn" type="button" class="w-12 h-12 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow-lg shadow-indigo-600/25 transition active:scale-95">
+            <i id="playPauseIcon" data-lucide="play" class="w-5 h-5"></i>
+          </button>
+          <button id="nextSentenceBtn" type="button" title="Next Sentence" class="p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="skip-forward" class="w-4 h-4"></i>
+          </button>
+          <button id="nextPageBtn" type="button" title="Next Page" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="chevrons-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <button id="toggleDrawerBtn" type="button" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-xs text-slate-300 transition">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Filters</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Collapsible Filters, Voice & Page Map Drawer -->
+    <section id="settingsDrawer" class="hidden bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-4">
+      <!-- Voice Settings -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label for="voiceSelect" class="block text-[11px] text-slate-400 mb-1">Voice (EN / HI)</label>
+          <select id="voiceSelect" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
+        </div>
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+            <label for="rateSlider">Speed</label>
+            <span id="rateValue" class="text-indigo-300">1.0x</span>
+          </div>
+          <input id="rateSlider" type="range" min="0.7" max="2.2" step="0.1" value="1.0" class="w-full accent-indigo-500 cursor-pointer" />
+        </div>
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+            <label for="pitchSlider">Pitch</label>
+            <span id="pitchValue" class="text-indigo-300">1.0</span>
+          </div>
+          <input id="pitchSlider" type="range" min="0.7" max="1.4" step="0.05" value="1.0" class="w-full accent-indigo-500 cursor-pointer" />
+        </div>
+      </div>
+
+      <!-- Smart Filters -->
+      <div class="pt-3 border-t border-slate-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-300">Auto-Skip Rules</span>
+          <button id="reapplyFiltersBtn" type="button" class="text-[11px] text-indigo-400 hover:text-indigo-300">Re-scan</button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <label class="flex items-center gap-2 cursor-pointer text-slate-300">
+            <input id="skipTocToggle" type="checkbox" checked class="w-3.5 h-3.5 accent-indigo-500 rounded" />
+            <span>Skip TOC</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer text-slate-300">
+            <input id="skipGlossaryToggle" type="checkbox" checked class="w-3.5 h-3.5 accent-indigo-500 rounded" />
+            <span>Skip Glossary/Index</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer text-slate-300">
+            <input id="stripHeadersToggle" type="checkbox" checked class="w-3.5 h-3.5 accent-indigo-500 rounded" />
+            <span>Strip Headers</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <div>
+            <label for="startPageInput" class="block text-[11px] text-slate-400 mb-1">Start Page</label>
+            <input id="startPageInput" type="number" min="1" value="1" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div>
+            <label for="endPageInput" class="block text-[11px] text-slate-400 mb-1">End Page</label>
+            <input id="endPageInput" type="number" min="1" value="1" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Page Map -->
+      <div class="pt-3 border-t border-slate-800">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-medium text-slate-300">Pages</span>
+          <span class="text-[11px] text-slate-500">Tap badge to toggle skip</span>
+        </div>
+        <div id="pageList" class="overflow-y-auto custom-scroll space-y-1 max-h-44 pr-1"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-4 right-4 z-40 hidden bg-slate-800 text-white text-xs font-medium px-4 py-2.5 rounded-xl border border-slate-700 shadow-xl"></div>
+
+  <!-- Apps Script Deployment Modal -->
+  <div id="deployModal" class="fixed inset-0 z-50 hidden bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-white">Deploy on Your Phone</h3>
+        <button id="closeModalBtn" type="button" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="space-y-3 text-xs text-slate-300 leading-relaxed">
+        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+          <p class="font-medium text-indigo-300">Google Apps Script Web App</p>
+          <p>1. Open <strong>script.google.com</strong> &rarr; New Project.</p>
+          <p>2. In <strong>Code.gs</strong>, paste:</p>
+          <pre class="bg-slate-900 p-2 rounded-lg text-[11px] text-emerald-300 overflow-x-auto">function doGet() {
+  return HtmlService.createHtmlOutputFromFile('index')
+    .setTitle('ArchiveVoice')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}</pre>
+          <p>3. Create an HTML file named <strong>index</strong>, paste this app's HTML, and click <strong>Deploy &rarr; Web app</strong>.</p>
+        </div>
+
+        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+          <p class="font-medium text-emerald-300">Direct Phone Install</p>
+          <p>Host this file on GitHub Pages, open it in Chrome or Safari on your phone, and tap <strong>Add to Home Screen</strong>.</p>
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button id="modalDoneBtn" type="button" class="px-4 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    const SAMPLE_BOOK = {
+      title: 'Practical Mechanics (EN / हिंदी Sample)',
+      pages: [
+        {
+          pageNum: 1,
+          rawText: 'PRINCIPLES OF PRACTICAL MECHANICS\nDigitized by the Internet Archive\nUniversity Press Edition',
+          bodyText: 'PRINCIPLES OF PRACTICAL MECHANICS. Digitized by the Internet Archive. University Press Edition.'
+        },
+        {
+          pageNum: 2,
+          rawText: 'TABLE OF CONTENTS / विषय-सूची\nChapter 1: Energy and Motion ........... 3\nअध्याय 2: विद्युत मोटर (Hindi Sample) .... 4\nGlossary / शब्दावली ..................... 5',
+          bodyText: 'TABLE OF CONTENTS. Chapter 1: Energy and Motion ........... 3. अध्याय 2: विद्युत मोटर .... 4. Glossary ..................... 5.'
+        },
+        {
+          pageNum: 3,
+          rawText: 'Chapter 1: Energy and Motion\nEvery machine converts one form of energy into useful work. When electrical current enters a coil, it generates a magnetic field around the copper windings.',
+          bodyText: 'Chapter 1: Energy and Motion. Every machine converts one form of energy into useful work. When electrical current enters a coil, it generates a magnetic field around the copper windings.'
+        },
+        {
+          pageNum: 4,
+          rawText: 'अध्याय 2: विद्युत मोटर\nजब बिजली मोटर के कॉइल में प्रवेश करती है, तो वह अंदर के भागों को चुंबक बना देती है। चुंबकीय बल के कारण मोटर का केंद्र घूमने लगता है और मशीन काम करने लगती है।',
+          bodyText: 'अध्याय 2: विद्युत मोटर। जब बिजली मोटर के कॉइल में प्रवेश करती है, तो वह अंदर के भागों को चुंबक बना देती है। चुंबकीय बल के कारण मोटर का केंद्र घूमने लगता है और मशीन काम करने लगती है।'
+        },
+        {
+          pageNum: 5,
+          rawText: 'शब्दावली (GLOSSARY)\nArmature: The rotating coil assembly inside an electric motor.\nप्रेरण (Induction): बदलते चुंबकीय क्षेत्र से विद्युत धारा उत्पन्न होना।',
+          bodyText: 'शब्दावली. Armature: The rotating coil assembly inside an electric motor. प्रेरण: बदलते चुंबकीय क्षेत्र से विद्युत धारा उत्पन्न होना।'
+        }
+      ]
+    };
+
+    const LANG_MODES = ['auto', 'hi-IN', 'en-US'];
+
+    const state = {
+      docTitle: '',
+      pages: [],
+      currentPageIdx: 0,
+      currentSentenceIdx: 0,
+      isPlaying: false,
+      voices: [],
+      selectedVoiceURI: '',
+      langMode: 'auto', // 'auto' | 'hi-IN' | 'en-US'
+      rate: 1.0,
+      pitch: 1.0,
+      voiceCmdActive: false,
+      recognition: null,
+      warnedMissingHindi: false
+    };
+
+    const el = {
+      pdfInput: document.getElementById('pdfInput'),
+      loadSampleBtn: document.getElementById('loadSampleBtn'),
+      langToggleBtn: document.getElementById('langToggleBtn'),
+      appsScriptModalBtn: document.getElementById('appsScriptModalBtn'),
+      deployModal: document.getElementById('deployModal'),
+      closeModalBtn: document.getElementById('closeModalBtn'),
+      modalDoneBtn: document.getElementById('modalDoneBtn'),
+      toggleDrawerBtn: document.getElementById('toggleDrawerBtn'),
+      settingsDrawer: document.getElementById('settingsDrawer'),
+      docTitle: document.getElementById('docTitle'),
+      pageStatsBadge: document.getElementById('pageStatsBadge'),
+      loadingBar: document.getElementById('loadingBar'),
+      loadingPct: document.getElementById('loadingPct'),
+      loadingFill: document.getElementById('loadingFill'),
+      skipTocToggle: document.getElementById('skipTocToggle'),
+      skipGlossaryToggle: document.getElementById('skipGlossaryToggle'),
+      stripHeadersToggle: document.getElementById('stripHeadersToggle'),
+      startPageInput: document.getElementById('startPageInput'),
+      endPageInput: document.getElementById('endPageInput'),
+      reapplyFiltersBtn: document.getElementById('reapplyFiltersBtn'),
+      pageList: document.getElementById('pageList'),
+      playbackStatusBadge: document.getElementById('playbackStatusBadge'),
+      voiceCmdBtn: document.getElementById('voiceCmdBtn'),
+      voiceCmdLabel: document.getElementById('voiceCmdLabel'),
+      voiceCmdFeedback: document.getElementById('voiceCmdFeedback'),
+      prevPageBtn: document.getElementById('prevPageBtn'),
+      prevSentenceBtn: document.getElementById('prevSentenceBtn'),
+      playPauseBtn: document.getElementById('playPauseBtn'),
+      playPauseIcon: document.getElementById('playPauseIcon'),
+      nextSentenceBtn: document.getElementById('nextSentenceBtn'),
+      nextPageBtn: document.getElementById('nextPageBtn'),
+      voiceSelect: document.getElementById('voiceSelect'),
+      rateSlider: document.getElementById('rateSlider'),
+      rateValue: document.getElementById('rateValue'),
+      pitchSlider: document.getElementById('pitchSlider'),
+      pitchValue: document.getElementById('pitchValue'),
+      currentPageLabel: document.getElementById('currentPageLabel'),
+      currentPageTag: document.getElementById('currentPageTag'),
+      sentenceProgress: document.getElementById('sentenceProgress'),
+      readerContent: document.getElementById('readerContent'),
+      toast: document.getElementById('toast')
+    };
+
+    function showToast(msg) {
+      el.toast.textContent = msg;
+      el.toast.classList.remove('hidden');
+      clearTimeout(el.toast._timer);
+      el.toast._timer = setTimeout(() => el.toast.classList.add('hidden'), 3200);
+    }
+
+    function hasHindiScript(text) {
+      return /[\u0900-\u097F]/.test(text || '');
+    }
+
+    // Repair split Devanagari matras, anusvara, and halant spacing from PDFs
+    function fixDevanagariText(text) {
+      if (!text) return '';
+      return text
+        .normalize('NFC')
+        .replace(/\s+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963])/g, '$1')
+        .replace(/\u094D\s+/g, '\u094D')
+        .replace(/\s+([।॥,!?;:])/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ');
+    }
+
+    function resolveSpeechLang(text) {
+      if (state.langMode === 'hi-IN') return 'hi-IN';
+      if (state.langMode === 'en-US') return 'en-US';
+      return hasHindiScript(text) ? 'hi-IN' : 'en-US';
+    }
+
+    const MALE_HINDI_RE = /madhur|hemant|rishi|prabhat|male|hid|hie/i;
+    const FEMALE_HINDI_RE = /swara|lekha|kalpana|heera|female|hia|hic/i;
+
+    // Never assign an English voice when speaking Hindi (prevents letter-by-letter spelling)
+    function pickBestVoice(lang) {
+      if (!state.voices.length) return null;
+      const prefix = lang.slice(0, 2).toLowerCase();
+      const matching = state.voices.filter(v => v.lang.toLowerCase().startsWith(prefix));
+      if (!matching.length) return null;
+
+      if (prefix === 'hi') {
+        const manual = matching.find(v => v.voiceURI === state.selectedVoiceURI);
+        if (manual && !FEMALE_HINDI_RE.test(manual.name + ' ' + manual.voiceURI)) {
+          return manual;
+        }
+        return (
+          matching.find(v => MALE_HINDI_RE.test(v.name + ' ' + v.voiceURI)) ||
+          matching.find(v => !FEMALE_HINDI_RE.test(v.name + ' ' + v.voiceURI)) ||
+          matching[0]
+        );
+      }
+
+      const manual = matching.find(v => v.voiceURI === state.selectedVoiceURI);
+      if (manual) return manual;
+      return (
+        matching.find(v => /natural|google|enhanced/i.test(v.name)) ||
+        matching[0]
+      );
+    }
+
+    function splitSentences(text) {
+      if (!text || !text.trim()) return [];
+      const cleaned = fixDevanagariText(text).replace(/\s+/g, ' ').trim();
+      const parts = cleaned.match(/[^.!?।॥]+[.!?।॥]+(?:\s|$)|[^.!?।॥]+$/g) || [cleaned];
+      return parts.map(s => s.trim()).filter(s => s.length > 0);
+    }
+
+    function detectSkipReason(pageText, pageNum) {
+      const startVal = parseInt(el.startPageInput.value, 10) || 1;
+      const endVal = parseInt(el.endPageInput.value, 10) || state.pages.length;
+      if (pageNum < startVal || pageNum > endVal) return 'Out of Range';
+
+      const lines = pageText.split(/\n+/).map(l => l.trim()).filter(Boolean);
+      const head = lines.slice(0, 4).join(' ').toLowerCase();
+
+      if (el.skipTocToggle.checked) {
+        const hasTocHeading = /\b(table of contents|contents)\b|विषय[\s-]*सूची|अनुक्रमणिका|पाठ्यक्रम/i.test(head);
+        const dotLeaderLines = lines.filter(l => /(\.{3,}|…)\s*\d+$/.test(l) || /\s{2,}\d{1,4}$/.test(l)).length;
+        const denseToc = lines.length >= 4 && (dotLeaderLines / lines.length) >= 0.4;
+        if (hasTocHeading || denseToc) return 'TOC';
+      }
+
+      if (el.skipGlossaryToggle.checked) {
+        if (/^\s*(glossary|index|bibliography|acknowledg?ments|references|appendix)\b|शब्दावली|पारिभाषिक\s*शब्दावली|परिशिष्ट|ग्रंथ[\s-]*सूची/i.test(head)) {
+          return 'Glossary/Index';
+        }
+      }
+
+      if (lines.join(' ').trim().length < 25) return 'Blank/Title';
+      return null;
+    }
+
+    function applyFiltersAndRender(resetPosition = false) {
+      state.pages.forEach(p => {
+        const sourceText = el.stripHeadersToggle.checked ? p.bodyText : p.rawText;
+        p.sentences = splitSentences(sourceText);
+        if (p.manualOverride !== null) {
+          p.skipReason = p.manualOverride ? 'Manual Skip' : null;
+        } else {
+          p.skipReason = detectSkipReason(p.rawText, p.pageNum);
+        }
+      });
+
+      if (resetPosition) {
+        const firstActive = state.pages.findIndex(p => !p.skipReason && p.sentences.length > 0);
+        state.currentPageIdx = firstActive >= 0 ? firstActive : 0;
+        state.currentSentenceIdx = 0;
+      }
+
+      renderPageList();
+      renderReader();
+      updateStats();
+    }
+
+    function updateStats() {
+      const activeCount = state.pages.filter(p => !p.skipReason).length;
+      el.pageStatsBadge.textContent = `${activeCount} / ${state.pages.length} active`;
+    }
+
+    function renderPageList() {
+      el.pageList.innerHTML = '';
+      state.pages.forEach((p, idx) => {
+        const isCurrent = idx === state.currentPageIdx;
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
+          isCurrent
+            ? 'bg-indigo-600/20 border-indigo-500 text-white'
+            : p.skipReason
+              ? 'bg-slate-950/50 border-slate-800/70 text-slate-500'
+              : 'bg-slate-950 border-slate-800 text-slate-200'
+        }`;
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2 min-w-0';
+        left.innerHTML = `<span class="font-medium shrink-0">P.${p.pageNum}</span><span class="truncate text-[11px] opacity-75">${p.sentences[0] || 'Empty page'}</span>`;
+        left.addEventListener('click', () => {
+          stopSpeech();
+          state.currentPageIdx = idx;
+          state.currentSentenceIdx = 0;
+          renderPageList();
+          renderReader();
+        });
+
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = `shrink-0 px-2 py-0.5 rounded text-[10px] font-medium ${
+          p.skipReason
+            ? 'bg-amber-500/15 text-amber-300'
+            : 'bg-emerald-500/15 text-emerald-300'
+        }`;
+        badge.textContent = p.skipReason ? `Skip: ${p.skipReason}` : 'Read';
+        badge.addEventListener('click', (e) => {
+          e.stopPropagation();
+          p.manualOverride = !p.skipReason;
+          applyFiltersAndRender(false);
+        });
+
+        row.appendChild(left);
+        row.appendChild(badge);
+        el.pageList.appendChild(row);
+      });
+    }
+
+    function renderReader() {
+      const page = state.pages[state.currentPageIdx];
+      if (!page) return;
+
+      el.currentPageLabel.textContent = `Page ${page.pageNum}`;
+      if (page.skipReason) {
+        el.currentPageTag.textContent = `Skipped (${page.skipReason})`;
+        el.currentPageTag.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400';
+      } else {
+        el.currentPageTag.textContent = 'Reading';
+        el.currentPageTag.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400';
+      }
+
+      const totalS = page.sentences.length;
+      el.sentenceProgress.textContent = totalS ? `${Math.min(state.currentSentenceIdx + 1, totalS)} / ${totalS}` : '0 / 0';
+
+      el.readerContent.innerHTML = '';
+      if (!totalS) {
+        el.readerContent.innerHTML = '<p class="text-slate-500 italic">No readable text detected on this page.</p>';
+        return;
+      }
+
+      page.sentences.forEach((sentence, sIdx) => {
+        const pEl = document.createElement('p');
+        pEl.textContent = sentence;
+        pEl.className = `cursor-pointer py-1 px-2 rounded transition hover:bg-slate-800/50 ${
+          sIdx === state.currentSentenceIdx ? 'sentence-active text-white font-medium' : 'text-slate-300'
+        }`;
+        pEl.addEventListener('click', () => {
+          state.currentSentenceIdx = sIdx;
+          renderReader();
+          if (state.isPlaying) speakCurrent();
+        });
+        el.readerContent.appendChild(pEl);
+      });
+
+      const activeEl = el.readerContent.querySelector('.sentence-active');
+      if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function updateStatusBadge(mode) {
+      if (mode === 'playing') {
+        el.playbackStatusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Speaking';
+        el.playPauseIcon.setAttribute('data-lucide', 'pause');
+      } else if (mode === 'paused') {
+        el.playbackStatusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Paused';
+        el.playPauseIcon.setAttribute('data-lucide', 'play');
+      } else {
+        el.playbackStatusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Ready';
+        el.playPauseIcon.setAttribute('data-lucide', 'play');
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function findNextActivePage(fromIdx, direction = 1) {
+      let i = fromIdx + direction;
+      while (i >= 0 && i < state.pages.length) {
+        if (!state.pages[i].skipReason && state.pages[i].sentences.length > 0) return i;
+        i += direction;
+      }
+      return -1;
+    }
+
+    function stopSpeech() {
+      state.isPlaying = false;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      updateStatusBadge('paused');
+    }
+
+    function speakCurrent() {
+      if (!('speechSynthesis' in window)) {
+        showToast('Text-to-Speech is not supported in this browser.');
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      let page = state.pages[state.currentPageIdx];
+      if (!page || page.skipReason || page.sentences.length === 0) {
+        const nextIdx = findNextActivePage(state.currentPageIdx - 1, 1);
+        if (nextIdx === -1) {
+          stopSpeech();
+          showToast('Reached the end of active pages.');
+          return;
+        }
+        state.currentPageIdx = nextIdx;
+        state.currentSentenceIdx = 0;
+        page = state.pages[nextIdx];
+      }
+
+      const text = page.sentences[state.currentSentenceIdx];
+      if (!text) return;
+
+      renderPageList();
+      renderReader();
+      saveProgress();
+
+      const targetLang = resolveSpeechLang(text);
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = targetLang;
+      const voice = pickBestVoice(targetLang);
+      if (voice) {
+        utter.voice = voice;
+      } else if (targetLang === 'hi-IN' && state.voices.length > 0 && !state.warnedMissingHindi) {
+        state.warnedMissingHindi = true;
+        showToast('No Hindi TTS voice found in this browser — install Hindi in phone Speech settings.');
+      }
+      utter.rate = state.rate;
+      utter.pitch = state.pitch;
+
+      utter.onend = () => {
+        if (!state.isPlaying) return;
+        advanceSentence(1, true);
+      };
+      utter.onerror = () => {
+        if (state.isPlaying) updateStatusBadge('paused');
+      };
+
+      state.isPlaying = true;
+      updateStatusBadge('playing');
+      updateMediaSession();
+      window.speechSynthesis.speak(utter);
+    }
+
+    function advanceSentence(delta, autoSpeak = false) {
+      const page = state.pages[state.currentPageIdx];
+      if (!page) return;
+      const nextS = state.currentSentenceIdx + delta;
+
+      if (nextS >= 0 && nextS < page.sentences.length) {
+        state.currentSentenceIdx = nextS;
+      } else if (delta > 0) {
+        const nextP = findNextActivePage(state.currentPageIdx, 1);
+        if (nextP === -1) {
+          stopSpeech();
+          showToast('Finished reading all active pages.');
+          return;
+        }
+        state.currentPageIdx = nextP;
+        state.currentSentenceIdx = 0;
+      } else {
+        const prevP = findNextActivePage(state.currentPageIdx, -1);
+        if (prevP === -1) {
+          state.currentSentenceIdx = 0;
+        } else {
+          state.currentPageIdx = prevP;
+          state.currentSentenceIdx = Math.max(0, state.pages[prevP].sentences.length - 1);
+        }
+      }
+
+      renderPageList();
+      renderReader();
+      if (autoSpeak || state.isPlaying) speakCurrent();
+    }
+
+    function jumpPage(delta) {
+      const target = findNextActivePage(state.currentPageIdx, delta);
+      if (target === -1) {
+        showToast(delta > 0 ? 'No more active pages ahead.' : 'No earlier active pages.');
+        return;
+      }
+      state.currentPageIdx = target;
+      state.currentSentenceIdx = 0;
+      renderPageList();
+      renderReader();
+      if (state.isPlaying) speakCurrent();
+    }
+
+    function togglePlayPause() {
+      if (state.isPlaying) {
+        stopSpeech();
+      } else {
+        speakCurrent();
+      }
+    }
+
+    function cycleLangMode() {
+      const idx = (LANG_MODES.indexOf(state.langMode) + 1) % LANG_MODES.length;
+      state.langMode = LANG_MODES[idx];
+      const labels = { 'auto': 'Auto', 'hi-IN': 'हिंदी HI', 'en-US': 'EN' };
+      el.langToggleBtn.textContent = labels[state.langMode];
+
+      if (state.langMode === 'hi-IN') {
+        const hiVoice = pickBestVoice('hi-IN');
+        if (hiVoice) {
+          state.selectedVoiceURI = hiVoice.voiceURI;
+          el.voiceSelect.value = hiVoice.voiceURI;
+        }
+        showToast('Hindi dictation mode active');
+      } else if (state.langMode === 'en-US') {
+        const enVoice = pickBestVoice('en-US');
+        if (enVoice) {
+          state.selectedVoiceURI = enVoice.voiceURI;
+          el.voiceSelect.value = enVoice.voiceURI;
+        }
+        showToast('English dictation mode active');
+      } else {
+        showToast('Auto language detection active');
+      }
+
+      if (state.isPlaying) speakCurrent();
+    }
+
+    function saveProgress() {
+      try {
+        localStorage.setItem(`archivevoice_${state.docTitle}`, JSON.stringify({
+          pageIdx: state.currentPageIdx,
+          sentenceIdx: state.currentSentenceIdx
+        }));
+      } catch (e) {}
+    }
+
+    function restoreProgress() {
+      try {
+        const saved = localStorage.getItem(`archivevoice_${state.docTitle}`);
+        if (!saved) return;
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.pageIdx === 'number' && state.pages[parsed.pageIdx]) {
+          state.currentPageIdx = parsed.pageIdx;
+          state.currentSentenceIdx = parsed.sentenceIdx || 0;
+        }
+      } catch (e) {}
+    }
+
+    function updateMediaSession() {
+      if (!('mediaSession' in navigator)) return;
+      const page = state.pages[state.currentPageIdx];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: state.docTitle || 'ArchiveVoice Book',
+        artist: page ? `Page ${page.pageNum}` : 'PDF Reader'
+      });
+      navigator.mediaSession.setActionHandler('play', () => { if (!state.isPlaying) speakCurrent(); });
+      navigator.mediaSession.setActionHandler('pause', () => stopSpeech());
+      navigator.mediaSession.setActionHandler('nexttrack', () => advanceSentence(1, true));
+      navigator.mediaSession.setActionHandler('previoustrack', () => advanceSentence(-1, true));
+    }
+
+    function loadVoices() {
+      if (!('speechSynthesis' in window)) return;
+      const list = window.speechSynthesis.getVoices();
+      if (!list.length) return;
+      const sorted = [...list].sort((a, b) => {
+        const score = (v) => {
+          if (v.lang.startsWith('hi')) return MALE_HINDI_RE.test(v.name + ' ' + v.voiceURI) ? 0 : (FEMALE_HINDI_RE.test(v.name + ' ' + v.voiceURI) ? 2 : 1);
+          if (v.lang.startsWith('en')) return 3;
+          return 4;
+        };
+        return score(a) - score(b);
+      });
+      state.voices = sorted;
+      el.voiceSelect.innerHTML = '';
+      sorted.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v.voiceURI;
+        opt.textContent = `${v.name} (${v.lang})`;
+        el.voiceSelect.appendChild(opt);
+      });
+      const preferred = pickBestVoice('hi-IN') || pickBestVoice('en-US') || sorted[0];
+      if (preferred) {
+        state.selectedVoiceURI = preferred.voiceURI;
+        el.voiceSelect.value = preferred.voiceURI;
+      }
+    }
+
+    function loadSampleBook() {
+      stopSpeech();
+      state.docTitle = SAMPLE_BOOK.title;
+      el.docTitle.textContent = state.docTitle;
+      state.pages = SAMPLE_BOOK.pages.map(p => ({
+        pageNum: p.pageNum,
+        rawText: p.rawText,
+        bodyText: p.bodyText,
+        skipReason: null,
+        manualOverride: null,
+        sentences: []
+      }));
+      el.startPageInput.value = 1;
+      el.endPageInput.value = state.pages.length;
+      el.endPageInput.max = state.pages.length;
+      el.startPageInput.max = state.pages.length;
+      applyFiltersAndRender(true);
+      updateStatusBadge('ready');
+    }
+
+    async function handlePdfUpload(file) {
+      if (!file || !window.pdfjsLib) return;
+      stopSpeech();
+      state.docTitle = file.name.replace(/\.pdf$/i, '');
+      el.docTitle.textContent = state.docTitle;
+      el.loadingBar.classList.remove('hidden');
+      el.loadingFill.style.width = '0%';
+      el.loadingPct.textContent = '0%';
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+        const total = pdf.numPages;
+        const extracted = [];
+
+        for (let i = 1; i <= total; i++) {
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: 1.0 });
+          const content = await page.getTextContent();
+
+          const allLines = [];
+          const bodyLines = [];
+          const minY = viewport.height * 0.09;
+          const maxY = viewport.height * 0.91;
+
+          let lastY = null;
+          let prevEndX = null;
+          let prevStr = '';
+          let lineBuf = '';
+          let bodyBuf = '';
+
+          for (const item of content.items) {
+            const str = item.str || '';
+            const x = item.transform[4];
+            const y = item.transform[5];
+            const fontSize = Math.abs(item.transform[0]) || 12;
+
+            if (lastY !== null && Math.abs(y - lastY) > 6) {
+              if (lineBuf.trim()) allLines.push(fixDevanagariText(lineBuf.trim()));
+              if (bodyBuf.trim()) bodyLines.push(fixDevanagariText(bodyBuf.trim()));
+              lineBuf = '';
+              bodyBuf = '';
+              prevEndX = null;
+              prevStr = '';
+            }
+
+            // Only insert a space when there is a real word gap and not a Devanagari matra/virama join
+            const startsWithCombining = /^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]/.test(str);
+            const prevEndedWithVirama = /\u094D$/.test(prevStr);
+            const hasGap = prevEndX !== null && (x - prevEndX) > fontSize * 0.18;
+            const sep = (lineBuf && hasGap && !startsWithCombining && !prevEndedWithVirama) ? ' ' : '';
+
+            lineBuf += sep + str;
+            if (y >= minY && y <= maxY) {
+              const bodySep = (bodyBuf && hasGap && !startsWithCombining && !prevEndedWithVirama) ? ' ' : '';
+              bodyBuf += bodySep + str;
+            }
+
+            lastY = y;
+            prevEndX = x + (item.width || 0);
+            prevStr = str;
+          }
+          if (lineBuf.trim()) allLines.push(fixDevanagariText(lineBuf.trim()));
+          if (bodyBuf.trim()) bodyLines.push(fixDevanagariText(bodyBuf.trim()));
+
+          extracted.push({
+            pageNum: i,
+            rawText: allLines.join('\n'),
+            bodyText: bodyLines.join(' '),
+            skipReason: null,
+            manualOverride: null,
+            sentences: []
+          });
+
+          const pct = Math.round((i / total) * 100);
+          el.loadingFill.style.width = `${pct}%`;
+          el.loadingPct.textContent = `${pct}%`;
+        }
+
+        state.pages = extracted;
+        el.startPageInput.value = 1;
+        el.endPageInput.value = total;
+        el.startPageInput.max = total;
+        el.endPageInput.max = total;
+        applyFiltersAndRender(true);
+        restoreProgress();
+        renderPageList();
+        renderReader();
+        showToast(`Loaded ${total} pages from ${state.docTitle}`);
+      } catch (err) {
+        showToast('Could not parse this PDF. Try a text-layered Internet Archive PDF.');
+      } finally {
+        el.loadingBar.classList.add('hidden');
+      }
+    }
+
+    function toggleVoiceCommands() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('Voice commands require Chrome/Edge or Android SpeechRecognition.');
+        return;
+      }
+
+      if (state.voiceCmdActive && state.recognition) {
+        state.voiceCmdActive = false;
+        state.recognition.stop();
+        el.voiceCmdLabel.textContent = 'Mic Off';
+        el.voiceCmdFeedback.classList.add('hidden');
+        return;
+      }
+
+      const rec = new SpeechRec();
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = state.langMode === 'hi-IN' ? 'hi-IN' : 'en-US';
+
+      rec.onresult = (event) => {
+        const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
+        el.voiceCmdFeedback.textContent = `Heard: "${transcript}"`;
+        el.voiceCmdFeedback.classList.remove('hidden');
+
+        if (/\b(pause|stop)\b|रुको|बंद/.test(transcript)) stopSpeech();
+        else if (/\b(play|resume|start|read)\b|चलाओ|पढ़ो|शुरू/.test(transcript)) speakCurrent();
+        else if (/\bnext page\b|अगला पेज/.test(transcript)) jumpPage(1);
+        else if (/\b(previous page|back page)\b|पिछला पेज/.test(transcript)) jumpPage(-1);
+        else if (/\b(next|skip)\b|आगे/.test(transcript)) advanceSentence(1, true);
+        else if (/\b(back|previous|repeat)\b|पीछे|दोहराओ/.test(transcript)) advanceSentence(-1, true);
+        else if (/\bfaster\b|तेज़|तेज/.test(transcript)) {
+          state.rate = Math.min(2.2, +(state.rate + 0.2).toFixed(1));
+          el.rateSlider.value = state.rate;
+          el.rateValue.textContent = `${state.rate}x`;
+          if (state.isPlaying) speakCurrent();
+        } else if (/\bslower\b|धीरे/.test(transcript)) {
+          state.rate = Math.max(0.7, +(state.rate - 0.2).toFixed(1));
+          el.rateSlider.value = state.rate;
+          el.rateValue.textContent = `${state.rate}x`;
+          if (state.isPlaying) speakCurrent();
+        }
+      };
+
+      rec.onend = () => {
+        if (state.voiceCmdActive) {
+          try { rec.start(); } catch (e) {}
+        }
+      };
+
+      try {
+        rec.start();
+        state.recognition = rec;
+        state.voiceCmdActive = true;
+        el.voiceCmdLabel.textContent = 'Listening';
+        el.voiceCmdFeedback.textContent = 'Say: "play/चलाओ", "pause/रुको", "next/आगे", "faster"';
+        el.voiceCmdFeedback.classList.remove('hidden');
+      } catch (e) {
+        showToast('Microphone permission was blocked.');
+      }
+    }
+
+    el.pdfInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) handlePdfUpload(e.target.files[0]);
+    });
+    el.loadSampleBtn.addEventListener('click', loadSampleBook);
+    el.langToggleBtn.addEventListener('click', cycleLangMode);
+    el.reapplyFiltersBtn.addEventListener('click', () => applyFiltersAndRender(false));
+    el.skipTocToggle.addEventListener('change', () => applyFiltersAndRender(false));
+    el.skipGlossaryToggle.addEventListener('change', () => applyFiltersAndRender(false));
+    el.stripHeadersToggle.addEventListener('change', () => applyFiltersAndRender(false));
+    el.startPageInput.addEventListener('change', () => applyFiltersAndRender(false));
+    el.endPageInput.addEventListener('change', () => applyFiltersAndRender(false));
+
+    el.playPauseBtn.addEventListener('click', togglePlayPause);
+    el.nextSentenceBtn.addEventListener('click', () => advanceSentence(1, state.isPlaying));
+    el.prevSentenceBtn.addEventListener('click', () => advanceSentence(-1, state.isPlaying));
+    el.nextPageBtn.addEventListener('click', () => jumpPage(1));
+    el.prevPageBtn.addEventListener('click', () => jumpPage(-1));
+    el.voiceCmdBtn.addEventListener('click', toggleVoiceCommands);
+    el.toggleDrawerBtn.addEventListener('click', () => el.settingsDrawer.classList.toggle('hidden'));
+
+    el.voiceSelect.addEventListener('change', (e) => {
+      state.selectedVoiceURI = e.target.value;
+      if (state.isPlaying) speakCurrent();
+    });
+    el.rateSlider.addEventListener('input', (e) => {
+      state.rate = parseFloat(e.target.value);
+      el.rateValue.textContent = `${state.rate.toFixed(1)}x`;
+    });
+    el.pitchSlider.addEventListener('input', (e) => {
+      state.pitch = parseFloat(e.target.value);
+      el.pitchValue.textContent = state.pitch.toFixed(2);
+    });
+
+    el.appsScriptModalBtn.addEventListener('click', () => el.deployModal.classList.remove('hidden'));
+    el.closeModalBtn.addEventListener('click', () => el.deployModal.classList.add('hidden'));
+    el.modalDoneBtn.addEventListener('click', () => el.deployModal.classList.add('hidden'));
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      loadVoices();
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+      }
+      loadSampleBook();
+    });
+  </script>
+</body>
+</html>
